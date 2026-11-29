@@ -2,6 +2,7 @@
 Receive and display Android notifications!
 This device emulates a Chronos smart watch and let you see selected notifications directly without the need to pick up the phone or smartwatch.
 When no new notification arrives, the screen show current time and date. The GUI also has a green/red line. Red when not connected to the phone, otherwise green.
+Long notification titles scroll; messages wrap below the title and are clipped if they exceed the screen.
 
 Based on https://github.com/fbiego/ESP32_OLED_BLE.
 Coded by me and Copilot.
@@ -12,6 +13,8 @@ The hardware used is a ESP32-C3 with an OLED display. Support for SSD1306- and S
 ## Settings
 All setting are done in platformio.ini.
 - Set pins for display, leds and amplifier, if used.
+- Set `LED_ON` and `LED_OFF` to match the indicator LED wiring; the defaults
+  are `HIGH` and `LOW` respectively.
 - Select exactly one display by enabling `SSD1306_ENABLED` or `ST7789_ENABLED`
 in the build flags, and set the matching screen dimensions and pins.
 - Set `SCREEN_ROTATION` to 0, 1, 2, or 3 for 0, 90, 180, or 270 degrees
@@ -55,5 +58,13 @@ The nightly restart schedule can be tested with:
 ```sh
 g++ -std=c++11 -Iinclude test/test_nightly_restart/test_main.cpp -o /tmp/nightly-restart-test
 /tmp/nightly-restart-test
+```
+
+The notification callback can be tested with:
+
+```sh
+g++ -std=c++11 -Itest/test_notification_callback -Iinclude \
+  test/test_notification_callback/test_main.cpp src/notificationCallback.cpp -o /tmp/notification-callback-test
+/tmp/notification-callback-test
 ```
 
