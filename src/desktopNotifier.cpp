@@ -7,6 +7,7 @@
 #include "nightlyRestart.h"
 #include <atomic>
 #include <lvgl.h>
+#include <Adafruit_NeoPixel.h>
 #include "ui.h"
 
 static_assert(SCREEN_ROTATION >= 0 && SCREEN_ROTATION <= 3,
@@ -71,8 +72,15 @@ const unsigned long timeout = 30000;
 unsigned long timer = 0, scrTimer = 0;
 bool screenOff = false, scrOff = false;
 
+Adafruit_NeoPixel indicator(1, INDICATORLED, NEO_GRB + NEO_KHZ800);
+
 bool isDndActive() {
   return watch.isQuietActive() || watch.isSleepActive();
+}
+
+static void setIndicator(bool on) {
+  indicator.setPixelColor(0, on ? indicator.Color(255, 255, 255) : indicator.Color(0, 0, 0));
+  indicator.show();
 }
 
 void setup() {
@@ -80,8 +88,8 @@ void setup() {
   delay(4000);
   Serial.println("Starting watch");
   pinMode(BUILTINLED, OUTPUT);
-  pinMode(INDICATORLED, OUTPUT);
-  digitalWrite(INDICATORLED, LED_OFF);
+  indicator.begin();
+  setIndicator(false);
 
 #if defined(SSD1306_ENABLED) && SSD1306_ENABLED
   Wire.begin(CUSTOM_SDA, CUSTOM_SCL);
@@ -159,8 +167,7 @@ void loop() {
   if (indicatorBlinking && cur - indicatorTimer >= 5000) {
     indicatorBlinking = false;
   }
-  digitalWrite(INDICATORLED,
-               !dndActive && indicatorBlinking && (cur / 300) % 2 ? LED_ON : LED_OFF);
+  setIndicator(!dndActive && indicatorBlinking && (cur / 300) % 2);
 
   if (!dndActive && notificationActive && cur - timer < timeout) {
     scrTimer = cur;
