@@ -91,11 +91,12 @@ void setup() {
     while(true);
   }
 #else
-  if (!SPI.begin(TFT_SCLK, -1, TFT_MOSI, TFT_CS)) {
+  if (!SPI.begin(TFT_SCLK, -1, TFT_MOSI, -1)) {
     Serial.println(F("Failed to initialize TFT SPI"));
     while (true) delay(1000);
   }
   display.init(SCREEN_WIDTH, SCREEN_HEIGHT);
+  display.fillScreen(ST77XX_BLACK);
 #endif
 
   display.setRotation(SCREEN_ROTATION);
