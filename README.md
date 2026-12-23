@@ -19,6 +19,8 @@ All setting are done in platformio.ini.
 in the build flags, and set the matching screen dimensions and pins.
 - Set `SCREEN_ROTATION` to 0, 1, 2, or 3 for 0, 90, 180, or 270 degrees
 clockwise. Keep the screen dimensions set to the display's native dimensions.
+- During do-not-disturb or sleep, the SSD1306 uses its dim mode. The ST7789
+  darkens displayed colors to about 22%; its backlight remains at full brightness.
 
 
 ## Android app

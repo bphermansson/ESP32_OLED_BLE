@@ -15,6 +15,7 @@ static lv_obj_t *notification_text;
 static lv_font_t notification_font;
 static lv_obj_t *connection_line;
 static lv_point_precise_t connection_line_points[2];
+static lv_obj_t *dim_overlay;
 
 static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font,
                             lv_color_t color) {
@@ -85,7 +86,20 @@ void ui_init(void) {
     lv_obj_align(notification_text, LV_ALIGN_TOP_LEFT, 0, font->line_height + 4);
 
     lv_obj_set_hidden(notification_view, true);
+
+    dim_overlay = lv_obj_create(screen);
+    lv_obj_remove_style_all(dim_overlay);
+    lv_obj_set_size(dim_overlay, lv_pct(100), lv_pct(100));
+    lv_obj_set_style_bg_color(dim_overlay, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(dim_overlay, (255 * 78 + 50) / 100, 0);
+    lv_obj_set_clickable(dim_overlay, false);
+    lv_obj_set_scrollable(dim_overlay, false);
+    lv_obj_set_hidden(dim_overlay, true);
     lv_screen_load(screen);
+}
+
+void ui_set_dimmed(bool dimmed) {
+    lv_obj_set_hidden(dim_overlay, !dimmed);
 }
 
 void ui_show_clock(const char *time, const char *date, bool connected) {

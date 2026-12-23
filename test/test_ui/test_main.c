@@ -80,6 +80,21 @@ static void test_size(int w, int h) {
     lv_refr_now(display);
     assert(pixels[(w == 320 ? 12 : 4) * width + w / 2] == 0xf800);
 
+    ui_set_dimmed(true);
+    lv_refr_now(display);
+    uint16_t dimmed_red = pixels[(w == 320 ? 12 : 4) * width + w / 2];
+    assert((dimmed_red & 0x07ff) == 0);
+    assert((dimmed_red >> 11) >= 5 && (dimmed_red >> 11) <= 8);
+    ui_show_clock("14:33", "Mon 28 Mar", true);
+    lv_refr_now(display);
+    uint16_t dimmed_green = pixels[(w == 320 ? 12 : 4) * width + w / 2];
+    assert((dimmed_green & 0xf81f) == 0);
+    assert(((dimmed_green >> 5) & 0x3f) >= 12 &&
+           ((dimmed_green >> 5) & 0x3f) <= 15);
+    ui_set_dimmed(false);
+    lv_refr_now(display);
+    assert(pixels[(w == 320 ? 12 : 4) * width + w / 2] == 0x07e0);
+
     ui_show_notification("Meddelande", "\xc3\xa5\xc3\xa4\xc3\xb6 \xc3\x85\xc3\x84\xc3\x96");
     lv_refr_now(display);
     lv_obj_t *title = lv_obj_get_child(notification, 0);

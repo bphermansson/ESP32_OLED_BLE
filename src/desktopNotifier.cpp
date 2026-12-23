@@ -157,6 +157,15 @@ void loop() {
 
   const unsigned long cur = millis();
   const bool dndActive = isDndActive();
+  static bool displayDimmed = false;
+  if (dndActive != displayDimmed) {
+#if defined(SSD1306_ENABLED) && SSD1306_ENABLED
+    display.dim(dndActive);
+#else
+    ui_set_dimmed(dndActive);
+#endif
+    displayDimmed = dndActive;
+  }
   digitalWrite(BUILTINLED, !dndActive && watch.isConnected());
 
   if (dndActive) {
