@@ -11,19 +11,16 @@
 //
 // Koppling XIAO nRF52840 -> ST7789-modul:
 //   3V3 -> VCC        GND -> GND
-//   D8  -> SCLK/SCK   D10 -> MOSI/SDA   (hardvaru-SPI)
-//   D1  -> CS         D2  -> DC         D3 -> RST/RES
-//   D6  -> BL/LED     (bakgrundsbelysning, PWM; dimmas under DND.
-//                      Saknar modulen BL-pinne eller vill du ha full
-//                      ljusstyrka alltid: koppla BL till 3V3 i stallet.)
-// D0 ar ledig for valfri buzzer, D4/D5 (I2C) och D7/D9 ar lediga.
+//   D0  -> SCLK/SCK   D3  -> MOSI/SDA   (hardvaru-SPI)
+//   D4  -> CS         D1  -> DC         D2 -> RST/RES
+// D5 reserveras som oanvand SPI MISO; lamna den oansluten.
 //
 // Funktioner portade fran ESP32-versionen:
 //  - Klocka + datum nar ingen avisering visas (tid synkas fran mobilen)
 //  - Avisering aktiv i 30 s, lang titel scrollar, text bryts under titeln
 //  - DND (do not disturb): schema nedan + manuell via Gadgetbridge-meddelande.
 //    Under DND visas inga aviseringar, LED/buzzer ar tysta och
-//    bakgrundsbelysningen dimmas.
+//    displayens farger dimmas (bakgrundsbelysningen ar oforandrad).
 //  - Indikator-LED blinkar i 5 s vid ny avisering; inbyggd LED lyser nar
 //    ansluten och DND ar av
 //  - Svenska tecken och emoji-alias (<3, :), (Y) m.fl., samma tabell som
@@ -47,15 +44,15 @@
 #define DND_START_HOUR   22     // DND fran 22:00 ...
 #define DND_END_HOUR     7      // ... till 07:00 (over midnatt)
 #define NOTIFY_TIMEOUT_MS 30000 // avisering aktiv 30 s, som ESP32-versionen
-#define BUZZER_PIN       -1     // t.ex. D0 for pling; -1 = ingen buzzer
+#define BUZZER_PIN       -1     // t.ex. D6 for pling; -1 = ingen buzzer
 // ST7789 (samma display som ESP32-versionen: 240x320, rotation 1)
-#define TFT_CS           D1
-#define TFT_DC           D2
-#define TFT_RST          D3
-#define TFT_BL           D6     // bakgrundsbelysning (PWM)
+#define TFT_CS           D4
+#define TFT_DC           D1
+#define TFT_RST          D2
+#define TFT_SCK          D0
+#define TFT_MOSI         D3
+#define TFT_MISO         D5     // Reserverad, inte ansluten till displayen
 #define TFT_ROTATION     1      // 1 = liggande 320x240, som ESP32-versionen
-#define BL_BRIGHT        255    // PWM 0-255 normal
-#define BL_DIM           40     // PWM under DND
 // Nattlig omstart 04:00 finns i ESP32-versionen men ar av har: nRF saknar
 // RTC-minne som overlever omstart pa samma satt, sa den skulle loopa
 // 04:00-04:01. Satt till true pa egen risk.
@@ -67,7 +64,14 @@ Adafruit_ST7789 tft(&SPI, TFT_CS, TFT_DC, TFT_RST);
 
 // Farger som ESP32-versionens LVGL-UI (ui.c), RGB565
 #define COL_BG     0x070E1B  // morkbla bakgrund -> konverteras nedan
+static bool displayDimmed = false;
 static uint16_t rgb565(uint32_t rgb) {
+  if (displayDimmed) {
+    uint32_t r = ((rgb >> 16) & 0xFF) * 22 / 100;
+    uint32_t g = ((rgb >> 8) & 0xFF) * 22 / 100;
+    uint32_t b = (rgb & 0xFF) * 22 / 100;
+    rgb = (r << 16) | (g << 8) | b;
+  }
   return (uint16_t)(((rgb >> 19) & 0x1F) << 11 | ((rgb >> 10) & 0x3F) << 5 |
                     ((rgb >> 3) & 0x1F));
 }
@@ -381,7 +385,7 @@ void onShowNotification(const String &src, const String &title,
   drawConnLine(true);
   drawText(8, 14, src, 2, rgb565(0x8E9FB8));
   drawText(8 - scrollOffset, 44, title, titleSize, rgb565(0xF1F5F9));
-  drawWrapped(8, 92, body, 2, ST77XX_WHITE, tft.width() - 16, 7);
+  drawWrapped(8, 92, body, 2, rgb565(0xFFFFFF), tft.width() - 16, 7);
 }
 
 void onShowClock(const String &time, const String &date, bool isConnected,
@@ -487,8 +491,7 @@ void setup() {
   pinMode(BUZZER_PIN, OUTPUT);
 #endif
 
-  pinMode(TFT_BL, OUTPUT);
-  analogWrite(TFT_BL, BL_BRIGHT);
+  SPI.setPins(TFT_MISO, TFT_SCK, TFT_MOSI);
   tft.init(240, 320);  // samma panel som ESP32-versionen
   tft.setRotation(TFT_ROTATION);
   tft.fillScreen(rgb565(COL_BG));
@@ -529,10 +532,9 @@ void loop() {
   const uint32_t cur = millis();
   const bool dnd = isDndActive();
   if (dnd) { notificationActive = false; indicatorBlinking = false; }
-  static bool blDimmed = false;
-  if (dnd != blDimmed) {
-    blDimmed = dnd;
-    analogWrite(TFT_BL, dnd ? BL_DIM : BL_BRIGHT);
+  if (dnd != displayDimmed) {
+    displayDimmed = dnd;
+    lastShown = "";
   }
 
   // Inbyggd LED: lyser nar ansluten och DND av; blinkar 5 s vid avisering.

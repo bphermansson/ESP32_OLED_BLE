@@ -88,14 +88,15 @@ Wiring, XIAO nRF52840 -> ST7789 module:
 |------|--------|
 | 3V3  | VCC    |
 | GND  | GND    |
-| D8   | SCLK/SCK |
-| D10  | MOSI/SDA |
-| D1   | CS     |
-| D2   | DC     |
-| D3   | RST/RES |
-| D6   | BL/LED (backlight, PWM; dimmed during DND. If the module has no BL pin, or you always want full brightness, connect BL to 3V3 instead.) |
+| D0   | SCLK/SCK |
+| D3   | MOSI/SDA |
+| D4   | CS     |
+| D1   | DC     |
+| D2   | RST/RES |
 
-D0 stays free for an optional buzzer, D4/D5 (I2C) and D7/D9 are free.
+D5 is reserved as the SPI MISO input and should be left unconnected; D6
+stays free for an optional buzzer. The display has no backlight control pin.
+These settings are in the nRF sketch, separate from the ESP32 build flags.
 
 Ported from the ESP32 version: clock + date when idle (time synced from
 the phone), green/red connection line, 30 s notification window with
@@ -108,7 +109,8 @@ text stays correct, no transliteration.
 DND on the nRF variant is a schedule in the sketch (`DND_START_HOUR` /
 `DND_END_HOUR`, default 22:00-07:00, needs synced time) plus an optional
 manual `{"t":"dnd"}` Gadgetbridge message. During DND notifications are
-not shown, LED/buzzer stay silent and the backlight is dimmed. An
+not shown, LED/buzzer stay silent and displayed colors are darkened to about
+22%; the backlight remains at full brightness. An
 optional buzzer on `BUZZER_PIN` replaces the MAX98357A pling (off by
 default). The 04:00 nightly restart is not enabled: the nRF has no RTC
 memory surviving reset the same way, so it would loop 04:00-04:01.
