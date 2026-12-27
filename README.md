@@ -70,3 +70,34 @@ g++ -std=c++11 -Itest/test_notification_callback -Iinclude \
 /tmp/notification-callback-test
 ```
 
+
+## nRF52840 variant (branch `nrf52840-xiao`)
+
+The `nrf52840_xiao/` folder contains a port for a Seeed XIAO nRF52840 with
+an SSD1306 128x32 OLED (I2C 0x3C, SDA=D4, SCL=D5, VCC=3V3). Instead of the
+Chronos app it emulates a Bangle.js watch for the **Bangle.js Gadgetbridge**
+Android app: notifications arrive as `GB({JSON})` over Nordic UART (BLE),
+and the board advertises as `Bangle.js xiao`.
+
+Ported from the ESP32 version: clock + date when idle (time synced from the
+phone), connection line at the top (solid = connected, blinking dashed =
+not connected; the OLED is monochrome so there is no green/red), 30 s
+notification display with scrolling long titles and clipped wrapped text,
+indicator LED blinking for 5 s, Swedish characters and emoji aliases
+(`<3`, `:)`, `(Y)` ...), and do-not-disturb.
+
+DND on the nRF variant is a schedule in the sketch (`DND_START_HOUR` /
+`DND_END_HOUR`, default 22:00-07:00, needs synced time) plus an optional
+manual `{"t":"dnd"}` Gadgetbridge message. During DND notifications are not
+shown, LED/buzzer stay silent and the SSD1306 is dimmed, same as the ESP32
+SSD1306 behaviour. An optional buzzer on `BUZZER_PIN` replaces the
+MAX98357A pling (off by default). The 04:00 nightly restart is not enabled:
+the nRF has no RTC memory surviving reset the same way, so it would loop
+04:00-04:01.
+
+Build with Arduino IDE: board package **Seeed nRF52 Boards** (not the
+mbed-enabled variant, it lacks Bluefruit), libraries Adafruit SSD1306 +
+Adafruit GFX. Open `nrf52840_xiao/nrf52840_xiao.ino` and upload; if upload
+fails with a DFU error, double-click the reset button and retry.
+In Gadgetbridge: grant notification access, add device, select
+`Bangle.js xiao` and pair.
