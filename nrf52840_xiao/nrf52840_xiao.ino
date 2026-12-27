@@ -4,28 +4,43 @@
 // Chronos-appen emulerar kortet en Bangle.js-klocka mot Gadgetbridge pa
 // Android: aviseringar kommer som GB({JSON}) over Nordic UART (BLE).
 //
-// Ingen display an: aviseringar skrivs till Serial och signaleras med
-// inbyggd LED (och valfri buzzer). Display-hookarna onShowNotification /
-// onShowClock / onShowWaiting nedan ar stallet dar en storre TFT kan
-// kopplas in senare.
+// Display: samma ST7789 TFT 240x320 som ESP32-versionen (rotation 1 =
+// liggande 320x240, mork bakgrund, gron/rod anslutningslinje), driven med
+// Adafruit ST7789 + GFX over hardvaru-SPI. Aviseringar skrivs aven till
+// Serial.
+//
+// Koppling XIAO nRF52840 -> ST7789-modul:
+//   3V3 -> VCC        GND -> GND
+//   D8  -> SCLK/SCK   D10 -> MOSI/SDA   (hardvaru-SPI)
+//   D1  -> CS         D2  -> DC         D3 -> RST/RES
+//   D6  -> BL/LED     (bakgrundsbelysning, PWM; dimmas under DND.
+//                      Saknar modulen BL-pinne eller vill du ha full
+//                      ljusstyrka alltid: koppla BL till 3V3 i stallet.)
+// D0 ar ledig for valfri buzzer, D4/D5 (I2C) och D7/D9 ar lediga.
 //
 // Funktioner portade fran ESP32-versionen:
 //  - Klocka + datum nar ingen avisering visas (tid synkas fran mobilen)
-//  - Avisering aktiv i 30 s
+//  - Avisering aktiv i 30 s, lang titel scrollar, text bryts under titeln
 //  - DND (do not disturb): schema nedan + manuell via Gadgetbridge-meddelande.
-//    Under DND visas inga aviseringar och LED/buzzer ar tysta.
+//    Under DND visas inga aviseringar, LED/buzzer ar tysta och
+//    bakgrundsbelysningen dimmas.
 //  - Indikator-LED blinkar i 5 s vid ny avisering; inbyggd LED lyser nar
 //    ansluten och DND ar av
-//  - Svenska tecken (UTF-8/Latin-1/\u-escape -> UTF-8) och emoji-alias
-//    (<3, :), (Y) m.fl., samma tabell som src/displayText.cpp)
+//  - Svenska tecken och emoji-alias (<3, :), (Y) m.fl., samma tabell som
+//    src/displayText.cpp). Adafruit GFX klassiska font saknar a/a/o med
+//    ring/prickar, sa de ritas som basbokstav + manuellt ritade prickar/ring
+//    (se drawText) - ingen translitterering, texten forblir korrekt.
 //  - Valfri buzzer-pling (motsvarar MAX98357A-ljudet; av som standard)
 //
 // Board package: "Seeed nRF52 Boards" (INTE mbed-varianten, den saknar
-// Bluefruit). Inga extra bibliotek behovs. Buzzer (valfri) mellan
-// BUZZER_PIN och GND.
+// Bluefruit). Bibliotek: Adafruit GFX Library + Adafruit ST7735 and
+// ST7789 Library. Buzzer (valfri) mellan BUZZER_PIN och GND.
 
 #include <bluefruit.h>
 #include <time.h>
+#include <SPI.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_ST7789.h>
 
 // ---------- Installningar (motsvarar platformio.ini i ESP32-versionen) ----
 #define DND_ENABLED      true   // schema nedan; false = aldrig DND via schema
@@ -33,6 +48,14 @@
 #define DND_END_HOUR     7      // ... till 07:00 (over midnatt)
 #define NOTIFY_TIMEOUT_MS 30000 // avisering aktiv 30 s, som ESP32-versionen
 #define BUZZER_PIN       -1     // t.ex. D0 for pling; -1 = ingen buzzer
+// ST7789 (samma display som ESP32-versionen: 240x320, rotation 1)
+#define TFT_CS           D1
+#define TFT_DC           D2
+#define TFT_RST          D3
+#define TFT_BL           D6     // bakgrundsbelysning (PWM)
+#define TFT_ROTATION     1      // 1 = liggande 320x240, som ESP32-versionen
+#define BL_BRIGHT        255    // PWM 0-255 normal
+#define BL_DIM           40     // PWM under DND
 // Nattlig omstart 04:00 finns i ESP32-versionen men ar av har: nRF saknar
 // RTC-minne som overlever omstart pa samma satt, sa den skulle loopa
 // 04:00-04:01. Satt till true pa egen risk.
@@ -40,6 +63,14 @@
 
 BLEDis  bledis;
 BLEUart bleuart;
+Adafruit_ST7789 tft(&SPI, TFT_CS, TFT_DC, TFT_RST);
+
+// Farger som ESP32-versionens LVGL-UI (ui.c), RGB565
+#define COL_BG     0x070E1B  // morkbla bakgrund -> konverteras nedan
+static uint16_t rgb565(uint32_t rgb) {
+  return (uint16_t)(((rgb >> 19) & 0x1F) << 11 | ((rgb >> 10) & 0x3F) << 5 |
+                    ((rgb >> 3) & 0x1F));
+}
 
 String line;
 bool connected = false;
@@ -222,21 +253,135 @@ void setEpoch(uint32_t epoch) {
   timeSynced = true;
 }
 
-// ---------- Display-hookar --------------------------------------------------
-// Ingen display an: hookarna skriver till Serial (bara nar innehall
-// andras, sa loopen inte spammar). Koppla in en TFT har senare.
+// ---------- Display (ST7789, samma som ESP32-versionen) -------------------
+// Vyerna speglar ESP32-versionen: mork bakgrund, gron/rod anslutningslinje
+// overst, klocka+datum i vila, avisering med scrollande titel. Allt skrivs
+// aven till Serial (bara nar innehall andras).
 static String lastShown;
+static uint32_t lastDrawMs = 0;
+static int scrollOffset = 0;
+
+// Ritar UTF-8-text med GFX klassiska font. a/a/o med ring/prickar (och
+// e/u med accent) saknas i fonten: basbokstaven ritas och prickar/ring
+// laggs till manuellt ovanfor, sa svenska ord visas korrekt.
+// Returnerar bredden i pixlar. x/y = ovre vanstra hornet.
+static int drawText(int x, int y, const String &text, uint8_t size,
+                    uint16_t color) {
+  const int cw = 6 * size;   // klassisk font: 6 px/tecken inkl. mellanrum
+  const int ch = 8 * size;
+  tft.setTextSize(size);
+  tft.setTextColor(color);
+  tft.setTextWrap(false);
+  int cx = x;
+  for (int i = 0; i < (int)text.length();) {
+    uint8_t c = (uint8_t)text[i];
+    char base = 0;
+    int mark = 0;  // 1 = prickar, 2 = ring, 3 = accent
+    if (c == 0xC3 && i + 1 < (int)text.length()) {
+      uint8_t d = (uint8_t)text[i + 1];
+      switch (d) {
+        case 0xA5: base = 'a'; mark = 2; break;  // a med ring
+        case 0xA4: base = 'a'; mark = 1; break;  // a med prickar
+        case 0xB6: base = 'o'; mark = 1; break;  // o med prickar
+        case 0x85: base = 'A'; mark = 2; break;
+        case 0x84: base = 'A'; mark = 1; break;
+        case 0x96: base = 'O'; mark = 1; break;
+        case 0xA9: case 0xA8: base = 'e'; mark = 3; break;
+        case 0xBC: base = 'u'; mark = 1; break;
+        case 0x9C: base = 'U'; mark = 1; break;
+        case 0x9F: base = 's'; break;            // sharp s -> s
+        default: break;
+      }
+      if (base) i += 2;
+    }
+    if (!base) {
+      if (c >= 32 && c < 127) { base = (char)c; i++; }
+      else { base = '?'; i++; }
+    }
+    tft.setCursor(cx, y);
+    tft.print(base);
+    if (mark == 1) {  // tva prickar ovanfor bokstaven
+      int py = y - size;
+      tft.fillRect(cx + size, py, size, size, color);
+      tft.fillRect(cx + 3 * size, py, size, size, color);
+    } else if (mark == 2) {  // ring ovanfor
+      tft.drawCircle(cx + 2 * size, y - size, size, color);
+    } else if (mark == 3) {  // accent
+      tft.drawLine(cx + 3 * size, y - size, cx + size, y, color);
+    }
+    cx += cw;
+    (void)ch;
+  }
+  return cx - x;
+}
+
+static int textWidth(const String &text, uint8_t size) {
+  int n = 0;
+  for (int i = 0; i < (int)text.length(); i++)
+    if (((uint8_t)text[i] & 0xC0) != 0x80) n++;  // rakna kodpunkter
+  return n * 6 * size;
+}
+
+// Bryter text till rader som ryms i maxWidth pixlar (ordvis; UTF-8-sakert
+// eftersom brytning bara sker vid mellanslag). Ritar fran y, max maxLines.
+static void drawWrapped(int x, int y, const String &text, uint8_t size,
+                        uint16_t color, int maxWidth, int maxLines) {
+  const int lineH = 8 * size + 4;
+  String rest = text;
+  for (int line = 0; line < maxLines && rest.length(); line++) {
+    String row = rest;
+    while (row.length() && textWidth(row, size) > maxWidth) {
+      int sp = row.lastIndexOf(' ');
+      if (sp <= 0) {  // ett enda langt ord: klipp teckenvis
+        while (row.length() && textWidth(row, size) > maxWidth)
+          row.remove(row.length() - 1);
+        break;
+      }
+      row = row.substring(0, sp);
+    }
+    drawText(x, y + line * lineH, row, size, color);
+    rest = (row.length() < rest.length())
+               ? rest.substring(row.length() + (rest[row.length()] == ' ' ? 1 : 0))
+               : "";
+    rest.trim();
+  }
+}
+
+static void drawConnLine(bool isConnected) {
+  tft.fillRect(0, 0, tft.width(), 4,
+               isConnected ? rgb565(0x00FF00) : rgb565(0xFF0000));
+}
 
 void onShowNotification(const String &src, const String &title,
                         const String &body) {
   String shown = src + "|" + title + "|" + body;
-  if (shown == lastShown) return;
-  lastShown = shown;
-  Serial.print("[");
-  Serial.print(src);
-  Serial.print("] ");
-  Serial.println(title);
-  if (body.length()) Serial.println(body);
+  bool changed = (shown != lastShown);
+  if (changed) {
+    lastShown = shown;
+    scrollOffset = 0;
+    lastDrawMs = 0;
+    Serial.print("[");
+    Serial.print(src);
+    Serial.print("] ");
+    Serial.println(title);
+    if (body.length()) Serial.println(body);
+  }
+  // Lang titel scrollar: rita om var 300:e ms med nytt offset.
+  const int titleSize = 3;
+  int titleW = textWidth(title, titleSize);
+  bool scrolls = titleW > tft.width() - 16;
+  uint32_t now = millis();
+  if (!changed && (!scrolls || now - lastDrawMs < 300)) return;
+  lastDrawMs = now;
+  if (scrolls && !changed) {
+    scrollOffset += 6 * titleSize;
+    if (scrollOffset > titleW + 40) scrollOffset = -tft.width() + 40;
+  }
+  tft.fillScreen(rgb565(COL_BG));
+  drawConnLine(true);
+  drawText(8, 14, src, 2, rgb565(0x8E9FB8));
+  drawText(8 - scrollOffset, 44, title, titleSize, rgb565(0xF1F5F9));
+  drawWrapped(8, 92, body, 2, ST77XX_WHITE, tft.width() - 16, 7);
 }
 
 void onShowClock(const String &time, const String &date, bool isConnected,
@@ -251,6 +396,16 @@ void onShowClock(const String &time, const String &date, bool isConnected,
   if (!isConnected) Serial.print(" (ej ansluten)");
   if (dnd) Serial.print(" DND");
   Serial.println();
+  tft.fillScreen(rgb565(COL_BG));
+  drawConnLine(isConnected);
+  int tw = textWidth(time, 6);
+  drawText((tft.width() - tw) / 2, 70, time, 6, rgb565(0xF1F5F9));
+  int dw = textWidth(date, 3);
+  drawText((tft.width() - dw) / 2, 140, date, 3, rgb565(0x8E9FB8));
+  if (dnd) {
+    int bw = textWidth("DND", 2);
+    drawText((tft.width() - bw) / 2, 196, "DND", 2, rgb565(0xFF0000));
+  }
 }
 
 void onShowWaiting(bool isConnected) {
@@ -258,6 +413,11 @@ void onShowWaiting(bool isConnected) {
   if (shown == lastShown) return;
   lastShown = shown;
   Serial.println(isConnected ? "Ansluten" : "Vantar pa mobil...");
+  tft.fillScreen(rgb565(COL_BG));
+  drawConnLine(isConnected);
+  String msg = isConnected ? "Ansluten" : "V\xC3\xA4ntar p\xC3\xA5 mobil...";
+  int mw = textWidth(msg, 3);
+  drawText((tft.width() - mw) / 2, 104, msg, 3, rgb565(0xF1F5F9));
 }
 
 void playPling() {
@@ -327,6 +487,12 @@ void setup() {
   pinMode(BUZZER_PIN, OUTPUT);
 #endif
 
+  pinMode(TFT_BL, OUTPUT);
+  analogWrite(TFT_BL, BL_BRIGHT);
+  tft.init(240, 320);  // samma panel som ESP32-versionen
+  tft.setRotation(TFT_ROTATION);
+  tft.fillScreen(rgb565(COL_BG));
+
   onShowWaiting(false);
 
   Bluefruit.begin();
@@ -363,6 +529,11 @@ void loop() {
   const uint32_t cur = millis();
   const bool dnd = isDndActive();
   if (dnd) { notificationActive = false; indicatorBlinking = false; }
+  static bool blDimmed = false;
+  if (dnd != blDimmed) {
+    blDimmed = dnd;
+    analogWrite(TFT_BL, dnd ? BL_DIM : BL_BRIGHT);
+  }
 
   // Inbyggd LED: lyser nar ansluten och DND av; blinkar 5 s vid avisering.
   bool ledOn = false;

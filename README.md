@@ -74,32 +74,50 @@ g++ -std=c++11 -Itest/test_notification_callback -Iinclude \
 
 ## nRF52840 variant (branch `nrf52840-xiao`)
 
-The `nrf52840_xiao/` folder contains a port for a Seeed XIAO nRF52840.
-It currently has no display: notifications are printed to Serial and
-signalled with the built-in LED (and an optional buzzer). Display hooks
-(`onShowNotification`, `onShowClock`, `onShowWaiting`) in the sketch mark
-where a larger TFT can be added later. Instead of the Chronos app it
-emulates a Bangle.js watch for the **Bangle.js Gadgetbridge** Android app:
-notifications arrive as `GB({JSON})` over Nordic UART (BLE), and the board
-advertises as `Bangle.js xiao`.
+The `nrf52840_xiao/` folder contains a port for a Seeed XIAO nRF52840,
+using the same ST7789 TFT display (240x320, rotation 1 = landscape
+320x240) as the ESP32 version, driven with Adafruit ST7789 + GFX over
+hardware SPI. Notifications are also printed to Serial. Instead of the
+Chronos app it emulates a Bangle.js watch for the **Bangle.js
+Gadgetbridge** Android app: notifications arrive as `GB({JSON})` over
+Nordic UART (BLE), and the board advertises as `Bangle.js xiao`.
 
-Ported from the ESP32 version: clock + date when idle (time synced from the
-phone, printed to Serial), 30 s notification window, indicator LED blinking
-for 5 s, Swedish characters and emoji aliases (`<3`, `:)`, `(Y)` ...), and
-do-not-disturb.
+Wiring, XIAO nRF52840 -> ST7789 module:
+
+| XIAO | ST7789 |
+|------|--------|
+| 3V3  | VCC    |
+| GND  | GND    |
+| D8   | SCLK/SCK |
+| D10  | MOSI/SDA |
+| D1   | CS     |
+| D2   | DC     |
+| D3   | RST/RES |
+| D6   | BL/LED (backlight, PWM; dimmed during DND. If the module has no BL pin, or you always want full brightness, connect BL to 3V3 instead.) |
+
+D0 stays free for an optional buzzer, D4/D5 (I2C) and D7/D9 are free.
+
+Ported from the ESP32 version: clock + date when idle (time synced from
+the phone), green/red connection line, 30 s notification window with
+scrolling long titles and wrapped body text, indicator LED blinking for
+5 s, Swedish characters and emoji aliases (`<3`, `:)`, `(Y)` ...), and
+do-not-disturb. The Adafruit GFX classic font lacks å/ä/ö, so those are
+drawn as the base letter plus manually drawn dots/ring above it - the
+text stays correct, no transliteration.
 
 DND on the nRF variant is a schedule in the sketch (`DND_START_HOUR` /
 `DND_END_HOUR`, default 22:00-07:00, needs synced time) plus an optional
-manual `{"t":"dnd"}` Gadgetbridge message. During DND notifications are not
-shown and LED/buzzer stay silent. An optional buzzer on `BUZZER_PIN`
-replaces the MAX98357A pling (off by default). The 04:00 nightly restart is
-not enabled: the nRF has no RTC memory surviving reset the same way, so it
-would loop 04:00-04:01.
+manual `{"t":"dnd"}` Gadgetbridge message. During DND notifications are
+not shown, LED/buzzer stay silent and the backlight is dimmed. An
+optional buzzer on `BUZZER_PIN` replaces the MAX98357A pling (off by
+default). The 04:00 nightly restart is not enabled: the nRF has no RTC
+memory surviving reset the same way, so it would loop 04:00-04:01.
 
 Build with Arduino IDE: board package **Seeed nRF52 Boards** (not the
-mbed-enabled variant, it lacks Bluefruit); no extra libraries are needed.
-Open `nrf52840_xiao/nrf52840_xiao.ino` and upload; if upload fails with a
-DFU error, double-click the reset button and retry. Alternatively, build
-with PlatformIO using `pio run -e seeed-xiao-afruitnrf52-nrf52840` (add
+mbed-enabled variant, it lacks Bluefruit); libraries **Adafruit GFX
+Library** and **Adafruit ST7735 and ST7789 Library**. Open
+`nrf52840_xiao/nrf52840_xiao.ino` and upload; if upload fails with a DFU
+error, double-click the reset button and retry. Alternatively, build with
+PlatformIO using `pio run -e seeed-xiao-afruitnrf52-nrf52840` (add
 `-t upload` to upload). In Gadgetbridge: grant notification access, add
 device, select `Bangle.js xiao` and pair.
