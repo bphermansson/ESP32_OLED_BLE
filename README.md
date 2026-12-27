@@ -8,19 +8,18 @@ Based on https://github.com/fbiego/ESP32_OLED_BLE.
 Coded by me and Copilot.
 
 ## Hardware
-The hardware used is a ESP32-C3 with an OLED display. Support for SSD1306- and ST7789-based displays. Optional, add a Led and/or DAC/Amp (MAX98357A) + speaker to get light and sound when a new notification is detected. These can be muted during nighttime.
+The hardware used is a ESP32-C3 with a ST7789 TFT display. Optional, add a Led and/or DAC/Amp (MAX98357A) + speaker to get light and sound when a new notification is detected. These can be muted during nighttime.
 
 ## Settings
 All setting are done in platformio.ini.
 - Set pins for display, leds and amplifier, if used.
 - Set `LED_ON` and `LED_OFF` to match the indicator LED wiring; the defaults
   are `HIGH` and `LOW` respectively.
-- Select exactly one display by enabling `SSD1306_ENABLED` or `ST7789_ENABLED`
-in the build flags, and set the matching screen dimensions and pins.
+- Set the ST7789 screen dimensions and pins in the build flags.
 - Set `SCREEN_ROTATION` to 0, 1, 2, or 3 for 0, 90, 180, or 270 degrees
 clockwise. Keep the screen dimensions set to the display's native dimensions.
-- During do-not-disturb or sleep, the SSD1306 uses its dim mode. The ST7789
-  darkens displayed colors to about 22%; its backlight remains at full brightness.
+- During do-not-disturb or sleep, displayed colors are darkened to about
+  22%; the backlight remains at full brightness.
 
 
 ## Android app
