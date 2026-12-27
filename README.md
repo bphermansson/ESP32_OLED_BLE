@@ -10,6 +10,8 @@ Coded by me and Copilot.
 ## Hardware
 The hardware used is a ESP32-C3 with an OLED display. Support for SSD1306- and ST7789-based displays. Optional, add a Led and/or DAC/Amp (MAX98357A) + speaker to get light and sound when a new notification is detected. These can be muted during nighttime.
 
+There's also a variant for the nRF52840 MCU, see below.
+
 ## Settings
 All setting are done in platformio.ini.
 - Set pins for display, leds and amplifier, if used.
@@ -99,5 +101,7 @@ Build with Arduino IDE: board package **Seeed nRF52 Boards** (not the
 mbed-enabled variant, it lacks Bluefruit), libraries Adafruit SSD1306 +
 Adafruit GFX. Open `nrf52840_xiao/nrf52840_xiao.ino` and upload; if upload
 fails with a DFU error, double-click the reset button and retry.
+Alternatively, build with PlatformIO using
+`pio run -e seeed-xiao-afruitnrf52-nrf52840` (add `-t upload` to upload).
 In Gadgetbridge: grant notification access, add device, select
 `Bangle.js xiao` and pair.
