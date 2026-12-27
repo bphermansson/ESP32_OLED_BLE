@@ -1,41 +1,38 @@
-// desktopNotifier - nRF52840-variant (Seeed XIAO nRF52840 + SSD1306 128x32)
+// desktopNotifier - nRF52840-variant (Seeed XIAO nRF52840)
 //
 // Portning av ESP32-versionen (Chronos) till XIAO nRF52840. I stallet for
 // Chronos-appen emulerar kortet en Bangle.js-klocka mot Gadgetbridge pa
 // Android: aviseringar kommer som GB({JSON}) over Nordic UART (BLE).
 //
+// Ingen display an: aviseringar skrivs till Serial och signaleras med
+// inbyggd LED (och valfri buzzer). Display-hookarna onShowNotification /
+// onShowClock / onShowWaiting nedan ar stallet dar en storre TFT kan
+// kopplas in senare.
+//
 // Funktioner portade fran ESP32-versionen:
 //  - Klocka + datum nar ingen avisering visas (tid synkas fran mobilen)
-//  - Anslutningslinje overst: heldragen = ansluten, blinkande = ej ansluten
-//    (motsvarar gron/rod linje pa ESP32-versionen; OLED:en ar monokrom)
-//  - Avisering visas 30 s, lang titel scrollar, text bryts och klipps
+//  - Avisering aktiv i 30 s
 //  - DND (do not disturb): schema nedan + manuell via Gadgetbridge-meddelande.
-//    Under DND visas inga aviseringar, LED/buzzer ar tysta och displayen
-//    dimmas (display.dim), precis som SSD1306-laget i ESP32-versionen.
+//    Under DND visas inga aviseringar och LED/buzzer ar tysta.
 //  - Indikator-LED blinkar i 5 s vid ny avisering; inbyggd LED lyser nar
 //    ansluten och DND ar av
-//  - Svenska tecken (UTF-8/Latin-1/\u-escape -> CP437) och emoji-alias
+//  - Svenska tecken (UTF-8/Latin-1/\u-escape -> UTF-8) och emoji-alias
 //    (<3, :), (Y) m.fl., samma tabell som src/displayText.cpp)
 //  - Valfri buzzer-pling (motsvarar MAX98357A-ljudet; av som standard)
 //
 // Board package: "Seeed nRF52 Boards" (INTE mbed-varianten, den saknar
-// Bluefruit). Bibliotek: Adafruit SSD1306 + Adafruit GFX.
-// Koppling: OLED SDA->D4, SCL->D5, VCC->3V3, GND->GND. Buzzer (valfri)
-// mellan BUZZER_PIN och GND.
+// Bluefruit). Inga extra bibliotek behovs. Buzzer (valfri) mellan
+// BUZZER_PIN och GND.
 
 #include <bluefruit.h>
-#include <Wire.h>
-#include <Adafruit_GFX.h>
-#include <Adafruit_SSD1306.h>
 #include <time.h>
 
 // ---------- Installningar (motsvarar platformio.ini i ESP32-versionen) ----
 #define DND_ENABLED      true   // schema nedan; false = aldrig DND via schema
 #define DND_START_HOUR   22     // DND fran 22:00 ...
 #define DND_END_HOUR     7      // ... till 07:00 (over midnatt)
-#define NOTIFY_TIMEOUT_MS 30000 // avisering visas 30 s, som ESP32-versionen
+#define NOTIFY_TIMEOUT_MS 30000 // avisering aktiv 30 s, som ESP32-versionen
 #define BUZZER_PIN       -1     // t.ex. D0 for pling; -1 = ingen buzzer
-#define SCREEN_ROTATION  0      // 0-3, som ESP32-versionen
 // Nattlig omstart 04:00 finns i ESP32-versionen men ar av har: nRF saknar
 // RTC-minne som overlever omstart pa samma satt, sa den skulle loopa
 // 04:00-04:01. Satt till true pa egen risk.
@@ -43,12 +40,10 @@
 
 BLEDis  bledis;
 BLEUart bleuart;
-Adafruit_SSD1306 display(128, 32, &Wire, -1);
 
 String line;
 bool connected = false;
 bool manualDnd = false;          // satt via {"t":"dnd"} / {"t":"quiet"}
-bool displayDimmed = false;
 
 // Klocka: epoch fran mobilen + millis() da den sattes.
 bool timeSynced = false;
@@ -65,8 +60,8 @@ uint32_t indicatorTimer = 0;
 int lastRestartDate = -1;
 
 // ---------- Textavkodning (samma ide som src/displayText.cpp) --------------
-// Unicode-kodpunkt -> displaytext (CP437-koder / emoji-alias).
-String cpToDisplay(uint32_t cp) {
+// Unicode-kodpunkt -> text (UTF-8 / emoji-alias).
+String cpToText(uint32_t cp) {
   switch (cp) {  // emoji-alias, samma tabell som ESP32-versionen
     case 0x2665: case 0x2764: case 0x1F90D: case 0x1F90E: case 0x1F9E1:
     case 0x1F49B: case 0x1F49A: case 0x1F499: case 0x1F49C: case 0x1F5A4:
@@ -91,30 +86,30 @@ String cpToDisplay(uint32_t cp) {
   }
   if ((cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0x1F3FB && cp <= 0x1F3FF) ||
       cp == 0x200D || cp == 0x20E3) return "";  // variation/skin/ZWJ
-  char c;
   switch (cp) {
-    case 0x00E5: c = (char)0x86; break;  // a med ring
-    case 0x00E4: c = (char)0x84; break;  // a med prickar
-    case 0x00F6: c = (char)0x94; break;  // o med prickar
-    case 0x00C5: c = (char)0x8F; break;
-    case 0x00C4: c = (char)0x8E; break;
-    case 0x00D6: c = (char)0x99; break;
-    case 0x00E9: c = (char)0x82; break;
-    case 0x00E8: c = (char)0x8A; break;
-    case 0x00FC: c = (char)0x81; break;
-    case 0x00DC: c = (char)0x9A; break;
-    case 0x00DF: c = (char)0xE1; break;
-    case 0x2013: case 0x2014: c = '-'; break;
-    case 0x2018: case 0x2019: c = '\''; break;
-    case 0x201C: case 0x201D: c = '"'; break;
-    case 0x2026: c = '.'; break;
-    case 0x00A0: c = ' '; break;
-    default: c = (cp >= 32 && cp < 127) ? (char)cp : '?'; break;
+    case 0x00E5: return "\xC3\xA5";  // a med ring
+    case 0x00E4: return "\xC3\xA4";  // a med prickar
+    case 0x00F6: return "\xC3\xB6";  // o med prickar
+    case 0x00C5: return "\xC3\x85";
+    case 0x00C4: return "\xC3\x84";
+    case 0x00D6: return "\xC3\x96";
+    case 0x00E9: return "\xC3\xA9";
+    case 0x00E8: return "\xC3\xA8";
+    case 0x00FC: return "\xC3\xBC";
+    case 0x00DC: return "\xC3\x9C";
+    case 0x00DF: return "\xC3\x9F";
+    case 0x2013: case 0x2014: return "-";
+    case 0x2018: case 0x2019: return "'";
+    case 0x201C: case 0x201D: return "\"";
+    case 0x2026: return ".";
+    case 0x00A0: return " ";
+    default: break;
   }
+  char c = (cp >= 32 && cp < 127) ? (char)cp : '?';
   return String(c);
 }
 
-// Plockar ett JSON-strangfalt, displayfardigt. Hanterar UTF-8, Latin-1 och
+// Plockar ett JSON-strangfalt som text. Hanterar UTF-8, Latin-1 och
 // \u-escape inkl. surrogate-par (emoji).
 String jsonField(const String &json, const char *key) {
   String pat = String("\"") + key + "\":\"";
@@ -153,7 +148,7 @@ String jsonField(const String &json, const char *key) {
             i += 6;
           }
         }
-        if (ok) out += cpToDisplay(cp);
+        if (ok) out += cpToText(cp);
       } else if (e == 'n' || e == 'r' || e == 't') {
         out += ' ';
       } else {
@@ -164,13 +159,13 @@ String jsonField(const String &json, const char *key) {
     }
     if (c >= 0xC2 && c <= 0xDF && i + 1 < (int)json.length() &&
         ((uint8_t)json[i + 1] & 0xC0) == 0x80) {
-      out += cpToDisplay(((c & 0x1F) << 6) | ((uint8_t)json[i + 1] & 0x3F));
+      out += cpToText(((c & 0x1F) << 6) | ((uint8_t)json[i + 1] & 0x3F));
       i += 2; continue;
     }
     if (c >= 0xE0 && i + 2 < (int)json.length() &&
         ((uint8_t)json[i + 1] & 0xC0) == 0x80 &&
         ((uint8_t)json[i + 2] & 0xC0) == 0x80) {
-      out += cpToDisplay(((c & 0x0F) << 12) |
+      out += cpToText(((c & 0x0F) << 12) |
                          (((uint8_t)json[i + 1] & 0x3F) << 6) |
                          ((uint8_t)json[i + 2] & 0x3F));
       i += 3; continue;
@@ -179,13 +174,13 @@ String jsonField(const String &json, const char *key) {
         ((uint8_t)json[i + 1] & 0xC0) == 0x80 &&
         ((uint8_t)json[i + 2] & 0xC0) == 0x80 &&
         ((uint8_t)json[i + 3] & 0xC0) == 0x80) {
-      out += cpToDisplay(((uint32_t)(c & 0x07) << 18) |
+      out += cpToText(((uint32_t)(c & 0x07) << 18) |
                          (((uint32_t)json[i + 1] & 0x3F) << 12) |
                          (((uint32_t)json[i + 2] & 0x3F) << 6) |
                          ((uint8_t)json[i + 3] & 0x3F));
       i += 4; continue;
     }
-    if (c >= 0x80) { out += cpToDisplay(c); i++; continue; }  // Latin-1
+    if (c >= 0x80) { out += cpToText(c); i++; continue; }  // Latin-1
     out += (char)c;
     i++;
   }
@@ -227,64 +222,42 @@ void setEpoch(uint32_t epoch) {
   timeSynced = true;
 }
 
-// ---------- Display ---------------------------------------------------------
-void drawConnectionLine() {
-  // Heldragen linje = ansluten; blinkande streckad = ej ansluten.
-  if (connected) {
-    display.drawFastHLine(0, 0, 128, SSD1306_WHITE);
-  } else if ((millis() / 500) % 2) {
-    for (int x = 0; x < 128; x += 8) display.drawFastHLine(x, 0, 4, SSD1306_WHITE);
-  }
+// ---------- Display-hookar --------------------------------------------------
+// Ingen display an: hookarna skriver till Serial (bara nar innehall
+// andras, sa loopen inte spammar). Koppla in en TFT har senare.
+static String lastShown;
+
+void onShowNotification(const String &src, const String &title,
+                        const String &body) {
+  String shown = src + "|" + title + "|" + body;
+  if (shown == lastShown) return;
+  lastShown = shown;
+  Serial.print("[");
+  Serial.print(src);
+  Serial.print("] ");
+  Serial.println(title);
+  if (body.length()) Serial.println(body);
 }
 
-void showClock() {
-  display.clearDisplay();
-  drawConnectionLine();
-  display.setTextColor(SSD1306_WHITE);
-  tm lt;
-  if (localTime(lt)) {
-    char buf[16];
-    snprintf(buf, sizeof(buf), "%02d:%02d", lt.tm_hour, lt.tm_min);
-    display.setTextSize(2);
-    display.setCursor(34, 4);
-    display.print(buf);
-    static const char *days[] = {"son", "man", "tis", "ons", "tor", "fre", "lor"};
-    static const char *mons[] = {"jan","feb","mar","apr","maj","jun",
-                                 "jul","aug","sep","okt","nov","dec"};
-    snprintf(buf, sizeof(buf), "%s %d %s", days[lt.tm_wday], lt.tm_mday, mons[lt.tm_mon]);
-    display.setTextSize(1);
-    display.setCursor(34, 23);
-    display.print(buf);
-    if (isDndActive()) { display.setCursor(112, 23); display.print("DND"); }
-  } else {
-    display.setTextSize(1);
-    display.setCursor(0, 8);
-    display.println("Bangle.js xiao");
-    display.println(connected ? "Ansluten" : "V\x84ntar p\x86 mobil...");
-  }
-  display.display();
+void onShowClock(const String &time, const String &date, bool isConnected,
+                 bool dnd) {
+  String shown = time + "|" + date + "|" + (isConnected ? "1" : "0") +
+                 "|" + (dnd ? "DND" : "");
+  if (shown == lastShown) return;
+  lastShown = shown;
+  Serial.print(time);
+  Serial.print(" ");
+  Serial.print(date);
+  if (!isConnected) Serial.print(" (ej ansluten)");
+  if (dnd) Serial.print(" DND");
+  Serial.println();
 }
 
-void showNotification() {
-  display.clearDisplay();
-  drawConnectionLine();
-  display.setTextSize(1);
-  display.setTextColor(SSD1306_WHITE);
-  // Rad 1: app (kapad). Rad 2: titel, scrollar om den ar langre an 21 tecken.
-  display.setCursor(0, 2);
-  display.print(msgSrc.substring(0, 21));
-  String title = msgTitle;
-  if (title.length() > 21) {
-    int span = title.length() - 21 + 3;
-    int off = (millis() / 300) % span;
-    if (off > (int)title.length() - 21) off = title.length() - 21;
-    title = title.substring(off, off + 21);
-  }
-  display.setCursor(0, 11);
-  display.print(title);
-  display.setCursor(0, 20);
-  display.print(msgBody.substring(0, 42));  // tva rader, klipps som ESP32
-  display.display();
+void onShowWaiting(bool isConnected) {
+  String shown = isConnected ? "waiting-connected" : "waiting";
+  if (shown == lastShown) return;
+  lastShown = shown;
+  Serial.println(isConnected ? "Ansluten" : "Vantar pa mobil...");
 }
 
 void playPling() {
@@ -295,8 +268,11 @@ void playPling() {
 
 // ---------- Gadgetbridge-meddelanden ---------------------------------------
 void onNotification(const String &src, const String &title, const String &body) {
-  Serial.print("Notification: "); Serial.println(title);
-  if (isDndActive()) return;  // DND: visa ingenting, som ESP32-versionen
+  if (isDndActive()) {
+    Serial.print("[DND] ");
+    Serial.println(title);
+    return;  // DND: visa ingenting, som ESP32-versionen
+  }
   msgSrc = src;
   msgTitle = title;
   msgBody = body.substring(0, 126);
@@ -351,10 +327,7 @@ void setup() {
   pinMode(BUZZER_PIN, OUTPUT);
 #endif
 
-  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
-  display.cp437(true);
-  display.setRotation(SCREEN_ROTATION);
-  showClock();
+  onShowWaiting(false);
 
   Bluefruit.begin();
   Bluefruit.setTxPower(4);
@@ -389,7 +362,6 @@ void loop() {
 
   const uint32_t cur = millis();
   const bool dnd = isDndActive();
-  if (dnd != displayDimmed) { display.dim(dnd); displayDimmed = dnd; }
   if (dnd) { notificationActive = false; indicatorBlinking = false; }
 
   // Inbyggd LED: lyser nar ansluten och DND av; blinkar 5 s vid avisering.
@@ -403,10 +375,23 @@ void loop() {
   digitalWrite(LED_GREEN, ledOn ? LOW : HIGH);
 
   if (!dnd && notificationActive && cur - notificationTimer < NOTIFY_TIMEOUT_MS) {
-    showNotification();  // ritas om for titel-scroll
+    onShowNotification(msgSrc, msgTitle, msgBody);
   } else {
     notificationActive = false;
-    showClock();
+    tm lt;
+    if (localTime(lt)) {
+      char timeBuf[8];
+      char dateBuf[24];
+      static const char *days[] = {"son", "man", "tis", "ons", "tor", "fre", "lor"};
+      static const char *mons[] = {"jan","feb","mar","apr","maj","jun",
+                                   "jul","aug","sep","okt","nov","dec"};
+      snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", lt.tm_hour, lt.tm_min);
+      snprintf(dateBuf, sizeof(dateBuf), "%s %d %s",
+               days[lt.tm_wday], lt.tm_mday, mons[lt.tm_mon]);
+      onShowClock(timeBuf, dateBuf, connected, dnd);
+    } else {
+      onShowWaiting(connected);
+    }
   }
 
 #ifdef NIGHTLY_RESTART

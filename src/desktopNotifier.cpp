@@ -1,4 +1,3 @@
-#include <Wire.h>
 #include <ChronosESP32.h>
 #include "display.h"
 #include "displayText.h"
@@ -25,33 +24,14 @@ static void flush_display(lv_display_t *lv_display, const lv_area_t *area,
                           uint8_t *pixels) {
   const uint32_t width = area->x2 - area->x1 + 1;
   const uint32_t height = area->y2 - area->y1 + 1;
-#if defined(SSD1306_ENABLED) && SSD1306_ENABLED
-  const uint16_t *colors = reinterpret_cast<const uint16_t *>(pixels);
-  for (uint32_t y = 0; y < height; ++y) {
-    for (uint32_t x = 0; x < width; ++x) {
-      const uint16_t color = colors[y * width + x];
-      const uint32_t red = ((color >> 11) & 0x1f) * 255 / 31;
-      const uint32_t green = ((color >> 5) & 0x3f) * 255 / 63;
-      const uint32_t blue = (color & 0x1f) * 255 / 31;
-      const bool white = (77 * red + 150 * green + 29 * blue) >= 128 * 256;
-      display.drawPixel(area->x1 + x, area->y1 + y, white ? SSD1306_WHITE : SSD1306_BLACK);
-    }
-  }
-  if (lv_display_flush_is_last(lv_display)) display.display();
-#else
   display.startWrite();
   display.setAddrWindow(area->x1, area->y1, width, height);
   display.writePixels(reinterpret_cast<uint16_t *>(pixels), width * height);
   display.endWrite();
-#endif
   lv_display_flush_ready(lv_display);
 }
 
-#if defined(SSD1306_ENABLED) && SSD1306_ENABLED
-  Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
-#elif defined(ST7789_ENABLED) && ST7789_ENABLED
-  Adafruit_ST7789 display(&SPI, TFT_CS, TFT_DC, TFT_RST);
-#endif
+Adafruit_ST7789 display(&SPI, TFT_CS, TFT_DC, TFT_RST);
 
 ChronosESP32 watch("OLED Watch");
 
@@ -91,21 +71,12 @@ void setup() {
   indicator.begin();
   setIndicator(false);
 
-#if defined(SSD1306_ENABLED) && SSD1306_ENABLED
-  Wire.begin(CUSTOM_SDA, CUSTOM_SCL);
-
-  if(!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
-    Serial.println(F("SSD1306 allocation failed"));
-    while(true);
-  }
-#else
   if (!SPI.begin(TFT_SCLK, -1, TFT_MOSI, -1)) {
     Serial.println(F("Failed to initialize TFT SPI"));
     while (true) delay(1000);
   }
   display.init(SCREEN_WIDTH, SCREEN_HEIGHT);
   display.fillScreen(ST77XX_BLACK);
-#endif
 
   display.setRotation(SCREEN_ROTATION);
 
@@ -159,11 +130,7 @@ void loop() {
   const bool dndActive = isDndActive();
   static bool displayDimmed = false;
   if (dndActive != displayDimmed) {
-#if defined(SSD1306_ENABLED) && SSD1306_ENABLED
-    display.dim(dndActive);
-#else
     ui_set_dimmed(dndActive);
-#endif
     displayDimmed = dndActive;
   }
   digitalWrite(BUILTINLED, !dndActive && watch.isConnected());

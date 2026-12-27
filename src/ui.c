@@ -29,7 +29,6 @@ static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font,
 void ui_init(void) {
     const int32_t width = lv_display_get_horizontal_resolution(NULL);
     const int32_t height = lv_display_get_vertical_resolution(NULL);
-    const bool large = width >= 240 && height >= 160;
 
     screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
@@ -45,19 +44,18 @@ void ui_init(void) {
     lv_obj_set_style_bg_opa(clock_view, LV_OPA_COVER, 0);
     lv_obj_set_scrollbar_mode(clock_view, LV_SCROLLBAR_MODE_OFF);
 
-    clock_time = make_label(clock_view, large ? &my_font_133 : &ui_font_text,
+    clock_time = make_label(clock_view, &my_font_133,
                             lv_color_hex(0xF1F5F9));
     lv_obj_set_style_text_align(clock_time, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(clock_time, LV_ALIGN_CENTER, 0, large ? -20 : -12);
+    lv_obj_align(clock_time, LV_ALIGN_CENTER, 0, -20);
 
-    clock_date = make_label(clock_view, &ui_font_text, lv_color_hex(0x8E9FB8));
-    lv_obj_set_style_text_font(clock_date, &ui_font_date_48, 0);
+    clock_date = make_label(clock_view, &ui_font_date_48, lv_color_hex(0x8E9FB8));
 
     lv_obj_set_style_text_align(clock_date, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(clock_date, LV_ALIGN_CENTER, 0, large ? 50 : 62);
+    lv_obj_align(clock_date, LV_ALIGN_CENTER, 0, 50);
 
     connection_line_points[0].x = width * 15 / 320;
-    connection_line_points[0].y = large ? 12 : 4;
+    connection_line_points[0].y = 12;
     connection_line_points[1].x = width * 295 / 320;
     connection_line_points[1].y = connection_line_points[0].y;
     connection_line = lv_line_create(clock_view);
@@ -75,7 +73,7 @@ void ui_init(void) {
     lv_obj_set_scrollable(notification_view, false);
     notification_font = lv_font_montserrat_38;
     notification_font.fallback = &ui_font_swedish_38;
-    const lv_font_t *font = large ? &notification_font : &ui_font_text;
+    const lv_font_t *font = &notification_font;
     notification_title = make_label(notification_view, font, lv_color_white());
     lv_obj_set_height(notification_title, font->line_height);
     lv_label_set_long_mode(notification_title, LV_LABEL_LONG_MODE_SCROLL);
