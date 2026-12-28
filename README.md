@@ -71,6 +71,14 @@ g++ -std=c++11 -Itest/test_notification_callback -Iinclude \
 /tmp/notification-callback-test
 ```
 
+The XIAO Gadgetbridge text decoder can be tested with:
+
+```sh
+g++ -std=c++11 -Itest/test_gadgetbridge_text \
+  test/test_gadgetbridge_text/test_main.cpp -o /tmp/gadgetbridge-text-test
+/tmp/gadgetbridge-text-test
+```
+
 
 ## nRF52840 variant (branch `nrf52840-xiao`)
 
