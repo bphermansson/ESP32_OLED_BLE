@@ -269,13 +269,13 @@ static int scrollOffset = 0;
 // e/u med accent) saknas i fonten: basbokstaven ritas och prickar/ring
 // laggs till manuellt ovanfor, sa svenska ord visas korrekt.
 // Returnerar bredden i pixlar. x/y = ovre vanstra hornet.
-static int drawText(int x, int y, const String &text, uint8_t size,
-                    uint16_t color) {
+static int drawText(Adafruit_GFX &target, int x, int y, const String &text,
+                    uint8_t size, uint16_t color) {
   const int cw = 6 * size;   // klassisk font: 6 px/tecken inkl. mellanrum
   const int ch = 8 * size;
-  tft.setTextSize(size);
-  tft.setTextColor(color);
-  tft.setTextWrap(false);
+  target.setTextSize(size);
+  target.setTextColor(color);
+  target.setTextWrap(false);
   int cx = x;
   for (int i = 0; i < (int)text.length();) {
     uint8_t c = (uint8_t)text[i];
@@ -302,16 +302,16 @@ static int drawText(int x, int y, const String &text, uint8_t size,
       if (c >= 32 && c < 127) { base = (char)c; i++; }
       else { base = '?'; i++; }
     }
-    tft.setCursor(cx, y);
-    tft.print(base);
+    target.setCursor(cx, y);
+    target.print(base);
     if (mark == 1) {  // tva prickar ovanfor bokstaven
       int py = y - size;
-      tft.fillRect(cx + size, py, size, size, color);
-      tft.fillRect(cx + 3 * size, py, size, size, color);
+      target.fillRect(cx + size, py, size, size, color);
+      target.fillRect(cx + 3 * size, py, size, size, color);
     } else if (mark == 2) {  // ring ovanfor
-      tft.drawCircle(cx + 2 * size, y - size, size, color);
+      target.drawCircle(cx + 2 * size, y - size, size, color);
     } else if (mark == 3) {  // accent
-      tft.drawLine(cx + 3 * size, y - size, cx + size, y, color);
+      target.drawLine(cx + 3 * size, y - size, cx + size, y, color);
     }
     cx += cw;
     (void)ch;
@@ -343,7 +343,7 @@ static void drawWrapped(int x, int y, const String &text, uint8_t size,
       }
       row = row.substring(0, sp);
     }
-    drawText(x, y + line * lineH, row, size, color);
+    drawText(tft, x, y + line * lineH, row, size, color);
     rest = (row.length() < rest.length())
                ? rest.substring(row.length() + (rest[row.length()] == ' ' ? 1 : 0))
                : "";
@@ -358,6 +358,19 @@ static void drawConnLine(bool isConnected) {
 
 void onShowNotification(const String &src, const String &title,
                         const String &body) {
+  const int titleSize = 4;
+  const int bodySize = 4;
+  const int titleY = 55;
+  const int titleTop = titleY - 2 * titleSize;
+  const int titleHeight = 10 * titleSize;
+  const int bodyY = titleTop + titleHeight + 2 * bodySize;
+  const int bodyLineHeight = 8 * bodySize + 4;
+  const int bodyLines = 1 + (tft.height() - bodyY - 8 * bodySize) / bodyLineHeight;
+  static GFXcanvas16 titleCanvas(tft.width(), titleHeight);
+  if (!titleCanvas.getBuffer()) {
+    Serial.println("Failed to allocate notification title buffer");
+    while (true) delay(1000);
+  }
   String shown = src + "|" + title + "|" + body;
   bool changed = (shown != lastShown);
   if (changed) {
@@ -371,7 +384,6 @@ void onShowNotification(const String &src, const String &title,
     if (body.length()) Serial.println(body);
   }
   // Lang titel scrollar: rita om var 300:e ms med nytt offset.
-  const int titleSize = 3;
   int titleW = textWidth(title, titleSize);
   bool scrolls = titleW > tft.width() - 16;
   uint32_t now = millis();
@@ -381,11 +393,21 @@ void onShowNotification(const String &src, const String &title,
     scrollOffset += 6 * titleSize;
     if (scrollOffset > titleW + 40) scrollOffset = -tft.width() + 40;
   }
-  tft.fillScreen(rgb565(COL_BG));
-  drawConnLine(true);
-  drawText(8, 14, src, 2, rgb565(0x8E9FB8));
-  drawText(8 - scrollOffset, 44, title, titleSize, rgb565(0xF1F5F9));
-  drawWrapped(8, 92, body, 2, rgb565(0xFFFFFF), tft.width() - 16, 7);
+  if (changed) {
+    tft.fillScreen(rgb565(COL_BG));
+    drawConnLine(true);
+    int sourceSize = 3;
+    while (sourceSize > 1 && textWidth(src, sourceSize) > tft.width() - 16)
+      --sourceSize;
+    drawText(tft, 8, 16, src, sourceSize, rgb565(0x8E9FB8));
+    drawWrapped(8, bodyY, body, bodySize, rgb565(0xFFFFFF),
+                tft.width() - 16, bodyLines);
+  }
+  titleCanvas.fillScreen(rgb565(COL_BG));
+  drawText(titleCanvas, 8 - scrollOffset, titleY - titleTop, title, titleSize,
+           rgb565(0xF1F5F9));
+  tft.drawRGBBitmap(0, titleTop, titleCanvas.getBuffer(), titleCanvas.width(),
+                    titleCanvas.height());
 }
 
 void onShowClock(const String &time, const String &date, bool isConnected,
@@ -402,13 +424,13 @@ void onShowClock(const String &time, const String &date, bool isConnected,
   Serial.println();
   tft.fillScreen(rgb565(COL_BG));
   drawConnLine(isConnected);
-  int tw = textWidth(time, 6);
-  drawText((tft.width() - tw) / 2, 70, time, 6, rgb565(0xF1F5F9));
-  int dw = textWidth(date, 3);
-  drawText((tft.width() - dw) / 2, 140, date, 3, rgb565(0x8E9FB8));
+  int tw = textWidth(time, 10);
+  drawText(tft, (tft.width() - tw) / 2, 45, time, 10, rgb565(0xF1F5F9));
+  int dw = textWidth(date, 5);
+  drawText(tft, (tft.width() - dw) / 2, 155, date, 5, rgb565(0x8E9FB8));
   if (dnd) {
     int bw = textWidth("DND", 2);
-    drawText((tft.width() - bw) / 2, 196, "DND", 2, rgb565(0xFF0000));
+    drawText(tft, (tft.width() - bw) / 2, 216, "DND", 2, rgb565(0xFF0000));
   }
 }
 
@@ -421,7 +443,7 @@ void onShowWaiting(bool isConnected) {
   drawConnLine(isConnected);
   String msg = isConnected ? "Ansluten" : "V\xC3\xA4ntar p\xC3\xA5 mobil...";
   int mw = textWidth(msg, 3);
-  drawText((tft.width() - mw) / 2, 104, msg, 3, rgb565(0xF1F5F9));
+  drawText(tft, (tft.width() - mw) / 2, 104, msg, 3, rgb565(0xF1F5F9));
 }
 
 void playPling() {
@@ -555,7 +577,8 @@ void loop() {
     if (localTime(lt)) {
       char timeBuf[8];
       char dateBuf[24];
-      static const char *days[] = {"son", "man", "tis", "ons", "tor", "fre", "lor"};
+      static const char *days[] = {"s\xc3\xb6n", "m\xc3\xa5n", "tis", "ons",
+                                   "tor", "fre", "l\xc3\xb6r"};
       static const char *mons[] = {"jan","feb","mar","apr","maj","jun",
                                    "jul","aug","sep","okt","nov","dec"};
       snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", lt.tm_hour, lt.tm_min);
