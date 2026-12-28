@@ -97,6 +97,10 @@ Wiring, XIAO nRF52840 -> ST7789 module:
 D5 is reserved as the SPI MISO input and should be left unconnected; D6
 stays free for an optional buzzer. The display has no backlight control pin.
 These settings are in the nRF sketch, separate from the ESP32 build flags.
+Connect the optional WS2811 indicator's data input to D10 (configurable with
+`INDICATORLED` in the XIAO PlatformIO environment), and connect its ground
+to the XIAO ground. It blinks white for 5 seconds on a notification and
+stays off during DND. The built-in green LED still indicates connection.
 
 Ported from the ESP32 version: clock + date when idle (time synced from
 the phone), green/red connection line, 30 s notification window with
@@ -117,7 +121,7 @@ memory surviving reset the same way, so it would loop 04:00-04:01.
 
 Build with Arduino IDE: board package **Seeed nRF52 Boards** (not the
 mbed-enabled variant, it lacks Bluefruit); libraries **Adafruit GFX
-Library** and **Adafruit ST7735 and ST7789 Library**. Open
+Library**, **Adafruit ST7735 and ST7789 Library**, and **Adafruit NeoPixel**. Open
 `nrf52840_xiao/nrf52840_xiao.ino` and upload; if upload fails with a DFU
 error, double-click the reset button and retry. Alternatively, build with
 PlatformIO using `pio run -e seeed-xiao-afruitnrf52-nrf52840` (add

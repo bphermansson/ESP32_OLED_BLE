@@ -30,14 +30,15 @@
 //  - Valfri buzzer-pling (motsvarar MAX98357A-ljudet; av som standard)
 //
 // Board package: "Seeed nRF52 Boards" (INTE mbed-varianten, den saknar
-// Bluefruit). Bibliotek: Adafruit GFX Library + Adafruit ST7735 and
-// ST7789 Library. Buzzer (valfri) mellan BUZZER_PIN och GND.
+// Bluefruit). Bibliotek: Adafruit GFX, Adafruit ST7735 and ST7789 och
+// Adafruit NeoPixel. Buzzer (valfri) mellan BUZZER_PIN och GND.
 
 #include <bluefruit.h>
 #include <time.h>
 #include <SPI.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h>
+#include <Adafruit_NeoPixel.h>
 
 // ---------- Installningar (motsvarar platformio.ini i ESP32-versionen) ----
 #define DND_ENABLED      true   // schema nedan; false = aldrig DND via schema
@@ -45,6 +46,9 @@
 #define DND_END_HOUR     7      // ... till 07:00 (over midnatt)
 #define NOTIFY_TIMEOUT_MS 30000 // avisering aktiv 30 s, som ESP32-versionen
 #define BUZZER_PIN       -1     // t.ex. D6 for pling; -1 = ingen buzzer
+#ifndef INDICATORLED
+#define INDICATORLED     D10    // WS2811 datapinne
+#endif
 // ST7789 (samma display som ESP32-versionen: 240x320, rotation 1)
 #define TFT_CS           D4
 #define TFT_DC           D1
@@ -61,6 +65,15 @@
 BLEDis  bledis;
 BLEUart bleuart;
 Adafruit_ST7789 tft(&SPI, TFT_CS, TFT_DC, TFT_RST);
+Adafruit_NeoPixel indicator(1, INDICATORLED, NEO_GRB + NEO_KHZ800);
+
+void setIndicator(bool on) {
+  static bool wasOn = false;
+  if (on == wasOn) return;
+  indicator.setPixelColor(0, on ? indicator.Color(255, 255, 255) : 0);
+  indicator.show();
+  wasOn = on;
+}
 
 // Farger som ESP32-versionens LVGL-UI (ui.c), RGB565
 #define COL_BG     0x070E1B  // morkbla bakgrund -> konverteras nedan
@@ -509,6 +522,9 @@ void setup() {
   Serial.begin(115200);
   pinMode(LED_GREEN, OUTPUT);
   digitalWrite(LED_GREEN, HIGH);  // av (common anode)
+  indicator.begin();
+  indicator.clear();
+  indicator.show();
 #if BUZZER_PIN >= 0
   pinMode(BUZZER_PIN, OUTPUT);
 #endif
@@ -568,6 +584,7 @@ void loop() {
     ledOn = true;
   }
   digitalWrite(LED_GREEN, ledOn ? LOW : HIGH);
+  setIndicator(!dnd && indicatorBlinking && (cur / 300) % 2);
 
   if (!dnd && notificationActive && cur - notificationTimer < NOTIFY_TIMEOUT_MS) {
     onShowNotification(msgSrc, msgTitle, msgBody);
